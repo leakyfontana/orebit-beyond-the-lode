@@ -8,6 +8,7 @@ const REPEAT_DELAY := 0.38
 const REPEAT_INTERVAL := 0.12
 
 enum NavigationState { GAMEPLAY, MENU }
+enum FocusPolicy { UNSET, ORIGINAL, DISABLED, SCOPED }
 enum FocusOwner { ROOT, POPUP, HELP, PANEL }
 enum DismissOwner { NONE, POPUP, MAIN_MENU, PANEL }
 enum RepeatState { IDLE, INITIAL_DELAY, REPEATING }
@@ -20,6 +21,7 @@ var _candidates: Array[Control] = []
 var _scope: Control
 var _focus_target: Control
 var _navigation_state := NavigationState.GAMEPLAY
+var _focus_policy := FocusPolicy.UNSET
 var _focus_owner := FocusOwner.ROOT
 var _repeat_state := RepeatState.IDLE
 var _dismiss_reference: String
@@ -49,6 +51,7 @@ func _collect(node: Node, scope: Control = null) -> void:
 		if not _original_focus.has(control):
 			_controls.append(control)
 			_original_focus[control] = control.focus_mode
+			_focus_policy = FocusPolicy.UNSET
 		if scope != null:
 			_focus_scopes[control] = scope
 	for child in node.get_children():
@@ -100,20 +103,7 @@ func sync_state(delta: float = 0.0) -> void:
 	var next_scope := _active_scope()
 	var scope_changed := next_scope != _scope
 	_scope = next_scope
-	_candidates.clear()
-	for control in _controls:
-		var in_scope: bool = _scope == control or _scope.is_ancestor_of(control) or _focus_scopes.get(control) == _scope
-		var eligible: bool = _navigation_state == NavigationState.MENU and control.is_visible_in_tree() and in_scope
-		if control is BaseButton:
-			eligible = eligible and not control.disabled
-		elif control is Slider:
-			eligible = eligible and control.editable
-		if eligible:
-			_candidates.append(control)
-		if GameInput.controller_active:
-			control.focus_mode = Control.FOCUS_ALL if eligible else Control.FOCUS_NONE
-		else:
-			control.focus_mode = _original_focus[control]
+	_sync_focus_modes()
 	var focused := get_viewport().gui_get_focus_owner()
 	if GameInput.controller_active and _navigation_state == NavigationState.MENU:
 		if scope_changed or focused == null or not _candidates.has(focused):
@@ -136,6 +126,29 @@ func sync_state(delta: float = 0.0) -> void:
 			_advance_repeat(delta)
 	_update_hint(gameplay)
 	_update_highlight()
+
+func _sync_focus_modes() -> void:
+	var policy := FocusPolicy.ORIGINAL
+	if GameInput.controller_active:
+		policy = FocusPolicy.DISABLED if _navigation_state == NavigationState.GAMEPLAY else FocusPolicy.SCOPED
+	# Only controller menus depend on live visibility, editability and scope.
+	if policy == _focus_policy and policy != FocusPolicy.SCOPED:
+		return
+	_focus_policy = policy
+	_candidates.clear()
+	for control in _controls:
+		if policy == FocusPolicy.ORIGINAL:
+			control.focus_mode = _original_focus[control]
+			continue
+		var eligible: bool = policy == FocusPolicy.SCOPED and control.is_visible_in_tree() and (
+			_scope == control or _scope.is_ancestor_of(control) or _focus_scopes.get(control) == _scope)
+		if control is BaseButton:
+			eligible = eligible and not control.disabled
+		elif control is Slider:
+			eligible = eligible and control.editable
+		if eligible:
+			_candidates.append(control)
+		control.focus_mode = Control.FOCUS_ALL if eligible else Control.FOCUS_NONE
 
 func _active_scope() -> Control:
 	_focus_owner = _resolve_focus_owner()

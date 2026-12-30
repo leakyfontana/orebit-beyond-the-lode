@@ -46,6 +46,9 @@ var _seed := 0
 var _sequence := 0
 var _chunk_index := 0
 var _observation: Dictionary = {}
+# Capture ignores rotation and connector artwork. All raw zeroes are traversable
+# except for halfway digs, whose original block is still present.
+var _terrain_codes: Dictionary[int, int] = {0: 0}
 var _tick := 0
 var _sample_usec := 0
 var _last_flush_usec := 0
@@ -108,6 +111,7 @@ func begin_episode() -> void:
 	_actor = "replay" if host.replay_runner != null else "human"
 	_reset_peer_slots()
 	_seed = host.world.generation_seed
+	_terrain_codes = {0: 0}
 	_observation = _observe()
 	_tick = host.physics_step
 	_sample_usec = Time.get_ticks_usec()
@@ -232,31 +236,11 @@ func _observe() -> Dictionary:
 	for category in CATEGORIES:
 		state.append(data.upgrades[category].keys().find(data.current_upgrades[category]))
 	state.append(data.player_current_cargo_weight)
-	var tiles: Array[int] = []
 	var center := Vector2i(floori(position.x), ceili(-position.y))
 	var viewport := host.get_viewport()
 	var screen: Transform2D = viewport.get_canvas_transform()
 	var visible_rect: Rect2 = viewport.get_visible_rect()
-	for y in range(center.y - 4, center.y + 5):
-		for x in range(center.x - 4, center.x + 5):
-			var visible := visible_rect.has_point(screen * Vector2(x + 0.5, y - 0.5))
-			if not visible or not host.world.inBounds(x, y) or player.pvp_building_hidden:
-				tiles.append(-1)
-				continue
-			var tile: Dictionary = host.world.getBlockData(x, y)
-			var mineral: int = data.minerals_name_list.find(str(tile.name))
-			var code := 2
-			if tile.layer == "Traversable":
-				code = 0
-			elif mineral >= 0:
-				code = 10 + mineral
-			elif tile.name in ["Dirt", "Grass", "Half"]:
-				code = 1
-			elif tile.name == "Lava":
-				code = 3
-			elif tile.name == "Gas":
-				code = 4
-			tiles.append(code)
+	var tiles := _visible_terrain(center, screen, visible_rect, player.pvp_building_hidden)
 	state.append_array(_visible_peer_state(screen, visible_rect))
 	var panel_mask := 0
 	if host.ui != null:
@@ -276,6 +260,46 @@ func _observe() -> Dictionary:
 			upgrade_tier = data.upgrades[CATEGORIES[upgrade_category]].keys().find(host.ui.current_potential_upgrade)
 	state.append_array([item_selected, upgrade_category, upgrade_tier])
 	return {"state": state, "tiles": tiles}
+
+func _visible_terrain(center: Vector2i, screen: Transform2D, visible_rect: Rect2, hidden: bool) -> Array[int]:
+	var tiles: Array[int] = []
+	tiles.resize(81)
+	tiles.fill(-1)
+	if hidden:
+		return tiles
+	var world: WorldData = host.world
+	var halfway := world.halfway_blocks
+	var origin := center - Vector2i(4, 4)
+	var top := maxi(origin.y, 0)
+	var bottom := mini(origin.y + 9, world.data.earthHeight)
+	# Read live columns once per sample, but keep the wire grid row-major.
+	# Mining and network updates can change cells without moving the player.
+	for x in range(maxi(origin.x, world.surface_left()), mini(origin.x + 9, world.data.earthWidth)):
+		var column := world.getRawColumn(x)
+		for y in range(top, bottom):
+			if not visible_rect.has_point(screen * Vector2(x + 0.5, y - 0.5)):
+				continue
+			var index := (y - origin.y) * 9 + x - origin.x
+			if not halfway.is_empty() and halfway.has(Vector2i(x, y)):
+				tiles[index] = _terrain_code(halfway[Vector2i(x, y)])
+				continue
+			var kind := 0 if y >= column.size() or column[y].is_empty() else int(column[y][0])
+			if not _terrain_codes.has(kind):
+				_terrain_codes[kind] = _terrain_code(world.getBlockData(x, y))
+			tiles[index] = _terrain_codes[kind]
+	return tiles
+
+func _terrain_code(tile: Dictionary) -> int:
+	if tile.layer == "Traversable":
+		return 0
+	var mineral: int = host.data.minerals_name_list.find(tile.name)
+	if mineral >= 0:
+		return 10 + mineral
+	match tile.name:
+		"Dirt", "Grass", "Half": return 1
+		"Lava": return 3
+		"Gas": return 4
+	return 2
 
 func _reset_peer_slots() -> void:
 	_peer_slots.fill(null)

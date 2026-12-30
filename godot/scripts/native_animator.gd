@@ -5,7 +5,7 @@ signal animation_event(method: String, argument: Variant)
 signal state_entered(name: String, behaviors: Array)
 signal state_exited(name: String, behaviors: Array)
 
-const SetResource = preload("res://scripts/native_animation_set.gd")
+const CONTROLLER_PATH := "res://animations/controllers/%s.tres"
 const BOUNDARY_EPSILON := 0.000000001
 
 enum Lifecycle { UNBOUND, BINDING, EMPTY, READY, RUNNING, TORN_DOWN }
@@ -69,7 +69,7 @@ var _endpoint_animation: StringName
 var _gate_states: Dictionary = {}
 var _trigger_states: Dictionary = {}
 
-func bind_controller(controller_id: String, actor_root: Node, bridge: SceneBridge) -> void:
+func bind_controller(controller: NativeAnimationSet, actor_root: Node, bridge: SceneBridge) -> void:
 	assert(actor_root != null and bridge != null, "NativeAnimator requires actor and SceneBridge")
 	if get_parent() == null:
 		actor_root.add_child(self)
@@ -77,8 +77,8 @@ func bind_controller(controller_id: String, actor_root: Node, bridge: SceneBridg
 	lifecycle = Lifecycle.BINDING
 	_elapsed = 0.0
 	_root = actor_root
-	_set = load("res://animations/controllers/%s.tres" % controller_id) as NativeAnimationSet
-	assert(_set != null and _set.schema_version == 1, "Missing/outdated baked native controller: " + controller_id)
+	_set = controller
+	assert(_set != null and _set.schema_version == 1, "Missing/outdated normalized native controller for " + str(actor_root.name))
 	native_parameters.clear()
 	native_gates.clear()
 	transition_opportunity = TransitionOpportunity.CLOSED

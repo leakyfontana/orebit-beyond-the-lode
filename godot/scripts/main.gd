@@ -277,7 +277,14 @@ func _load_scene(which: String) -> void:
 		get_viewport().size_changed.connect(_resize_camera)
 	_resize_camera()
 	_setup_background()
+	var player_controller_path := ""
 	if which == "Game":
+		# Overlap the player graph and its sprite dependencies with map construction.
+		player_controller_path = _player_controller_path()
+		if player_controller_path.is_empty() or ResourceLoader.load_threaded_request(player_controller_path) != OK:
+			push_error("Cannot load player animation controller: " + player_controller_path)
+			get_tree().quit(1)
+			return
 		if data.world_admission == GameData.WorldAdmission.GENERATE_ON_ENTRY:
 			world.generate(seed_value if _seed_is_explicit else null)
 		data.initPlayer()
@@ -288,7 +295,12 @@ func _load_scene(which: String) -> void:
 		terrain = TerrainView.new()
 		world_root.add_child(terrain)
 		terrain.configure(world, data, bridge)
-		_setup_player()
+		var controller := ResourceLoader.load_threaded_get(player_controller_path) as NativeAnimationSet
+		if controller == null:
+			push_error("Failed to load player animation controller: " + player_controller_path)
+			get_tree().quit(1)
+			return
+		_setup_player(controller)
 		_setup_static_collisions()
 		if not data.pvp_mode:
 			boss = PortBoss.new()
@@ -334,14 +346,21 @@ func _install_fuel_station() -> void:
 		fuel_pricing.install_sign(world_root, Vector2(3.66, 1.16))
 		fuel_pricing.install_shop_panel(ui_root)
 
-func _setup_player() -> void:
+func _player_controller_path() -> String:
 	for id in bridge.scene.game_objects:
-		if not bridge.properties(id, "PlayerMovement").is_empty():
-			player_go = id
-			break
-	if player_go.is_empty():
-		push_error("Original scene contains no PlayerMovement component")
-		return
+		var movement := bridge.properties(id, "PlayerMovement")
+		if movement.is_empty():
+			continue
+		player_go = id
+		var animator_id := bridge.reference_id(movement.get("animator", {}))
+		var properties: Dictionary = bridge.object(animator_id).get("properties", {})
+		var controller: Dictionary = properties.get("m_Controller", {})
+		if controller.is_empty():
+			controller = bridge.properties(id, "Animator").get("m_Controller", {})
+		return NativeAnimator.CONTROLLER_PATH % controller.guid
+	return ""
+
+func _setup_player(controller: NativeAnimationSet) -> void:
 	var visual: Node2D = bridge.nodes[player_go]
 	var rigid := bridge.properties(player_go, "Rigidbody2D")
 	body = RigidBody2D.new()
@@ -395,7 +414,7 @@ func _setup_player() -> void:
 	body.freeze = not player_alive
 	player = PortPlayer.new()
 	add_child(player)
-	player.configure(self, body, visual, bridge.properties(player_go, "PlayerMovement"))
+	player.configure(self, body, visual, bridge.properties(player_go, "PlayerMovement"), controller)
 	ui.mouse_control_changed.connect(func(enabled: bool): player.can_use_mouse_control = enabled)
 	terrain.follow(player_position)
 
@@ -669,7 +688,7 @@ func refresh_tiles(cells: Array) -> void:
 
 func make_animator(visual: CanvasItem, controller_guid: String) -> NativeAnimator:
 	var animator := NativeAnimator.new()
-	animator.bind_controller(controller_guid, visual, bridge)
+	animator.bind_controller(load(NativeAnimator.CONTROLLER_PATH % controller_guid), visual, bridge)
 	return animator
 
 func _register_animator(root: CanvasItem, animator: NativeAnimator, explosion: bool = false) -> Dictionary:
@@ -725,7 +744,8 @@ func spawn_prefab(prefab_name: String, position_unity: Vector2, parent: Node2D) 
 		for component in prefab_bridge.components(str(root_id)):
 			if component.get("type", "") == "Animator":
 				var animator := NativeAnimator.new()
-				animator.bind_controller(component.properties.get("m_Controller", {}).get("guid", ""), root, prefab_bridge)
+				var guid: String = component.properties.get("m_Controller", {}).get("guid", "")
+				animator.bind_controller(load(NativeAnimator.CONTROLLER_PATH % guid), root, prefab_bridge)
 				var record := _register_animator(root, animator, random_explosion)
 				owned_animators.append(record)
 				animator.animation_event.connect(_prefab_event.bind(container))
