@@ -268,7 +268,7 @@ func ground_sample_state(step: int) -> GroundSampleState:
 		return GroundSampleState.CURRENT
 	return GroundSampleState.UNSAMPLED if _last_ground_render_step < 0 else GroundSampleState.STALE
 
-func configure(main_host: Node, player_body: RigidBody2D, player_visual: Node2D, serialized_properties: Dictionary) -> void:
+func configure(main_host: Node, player_body: RigidBody2D, player_visual: Node2D, serialized_properties: Dictionary, controller: NativeAnimationSet) -> void:
 	host = main_host
 	body = player_body
 	my_rigidbody = body
@@ -295,13 +295,8 @@ func configure(main_host: Node, player_body: RigidBody2D, player_visual: Node2D,
 	body.contact_monitor = true
 	body.max_contacts_reported = maxi(body.max_contacts_reported, 16)
 	_configure_ground_detector()
-	var animator_id: String = bridge.reference_id(properties.get("animator", {}))
-	var animator_properties: Dictionary = bridge.object(animator_id).get("properties", {})
-	var controller: Dictionary = animator_properties.get("m_Controller", {})
-	if controller.is_empty():
-		animator_properties = bridge.properties(owner_id, "Animator")
-		controller = animator_properties.get("m_Controller", {})
-	animator = host.make_animator(visual, str(controller.get("guid", "")))
+	animator = NativeAnimator.new()
+	animator.bind_controller(controller, visual, bridge)
 	if data.pvp_mode:
 		_configure_pvp_drill_animation()
 	animator.animation_event.connect(_animation_event)

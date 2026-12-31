@@ -560,16 +560,20 @@ func inBounds(x: int, y: int) -> bool:
 func surface_left() -> int:
 	return COOP_SURFACE_LEFT if data.coop_mode and not data.pvp_mode else 0
 
-func getRawTile(x: int, y: int) -> Array:
-	# Resolve coordinates before indexing: GDScript's negative indices wrap arrays.
-	# The returned [type, rotation] is the mutable cell, or [] outside this mode's map.
-	if not inBounds(x, y):
+func getRawColumn(x: int) -> Array:
+	# Resolve the mode's western extension before indexing: negative indices wrap.
+	if x < surface_left() or x >= data.earthWidth:
 		return []
 	var columns: Array = western_columns if x < 0 else data.my_map
 	var column_index: int = x - COOP_SURFACE_LEFT if x < 0 else x
-	if column_index >= columns.size() or y >= columns[column_index].size():
+	return columns[column_index] if column_index < columns.size() else []
+
+func getRawTile(x: int, y: int) -> Array:
+	# The returned [type, rotation] is the mutable cell, or [] outside this mode's map.
+	if y < 0 or y >= data.earthHeight:
 		return []
-	return columns[column_index][y]
+	var column := getRawColumn(x)
+	return column[y] if y < column.size() else []
 
 func _tile(filename: String, tile_name: String, rotation: int, layer: String, ore_value: int = 0, weight: int = 0) -> Dictionary:
 	return {"filename": filename, "name": tile_name, "rotation": rotation, "layer": layer, "ore_value": ore_value, "weight": weight}
@@ -607,26 +611,18 @@ func getTileDataFromLevelData(x: int, y: int) -> Dictionary:
 			return _tile("Souls" + str(-n - 8), "Souls", 2, "Invincible")
 		var mineral: Dictionary = minerals_list[n - 6]
 		return _tile(mineral.name, mineral.name, rotation, "Diggable", mineral.ore_value, mineral.weight)
-	if y < 5 or y > data.earthHeight - 13:
+	return tunnel_tile(getRawColumn(x - 1), getRawColumn(x), getRawColumn(x + 1), y)
+
+func _wallValue(column: Array, y: int) -> String:
+	return "1" if y >= column.size() or column[y].is_empty() or column[y][0] != 0 else "0"
+
+func tunnel_tile(left: Array, center: Array, right: Array, y: int) -> Dictionary:
+	if y < SURFACE_ROW or y > data.earthHeight - 13:
 		return _tile("Empty", "Empty", 0, "Traversable")
-	return getTunnelTileGraphicName(x, y)
-
-func _wallValue(x: int, y: int) -> String:
-	var raw: Array = getRawTile(x, y)
-	if raw.is_empty() or raw[0] != 0:
-		return "1"
-	return "0"
-
-func getTunnelTileGraphicName(x: int, y: int) -> Dictionary:
-	var tilename: String = ""
-	tilename += _wallValue(x - 1, y - 1)
-	tilename += _wallValue(x, y - 1)
-	tilename += _wallValue(x + 1, y - 1)
-	tilename += _wallValue(x - 1, y)
-	tilename += _wallValue(x + 1, y)
-	tilename += _wallValue(x - 1, y + 1)
-	tilename += _wallValue(x, y + 1)
-	tilename += _wallValue(x + 1, y + 1)
+	# Read raw neighbors even when a halfway-dug block is still solid.
+	var tilename := _wallValue(left, y - 1) + _wallValue(center, y - 1) + _wallValue(right, y - 1)
+	tilename += _wallValue(left, y) + _wallValue(right, y)
+	tilename += _wallValue(left, y + 1) + _wallValue(center, y + 1) + _wallValue(right, y + 1)
 	return _tile("DirtConnectors/" + TunnelTiles[tilename], "DirtConnector", 2, "Traversable")
 
 func excavation_state(x: int, y: int) -> ExcavationState:

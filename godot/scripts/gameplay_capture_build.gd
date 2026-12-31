@@ -1,4 +1,4 @@
 class_name GameplayCaptureBuild
 extends RefCounted
 
-const SOURCE_SHA256 := "d6826baf1dc24f24df0f07ed973280ee326ceaea3e8b3cad6d1ebd3059f63cad"
+const SOURCE_SHA256 := "79feae7cf23662bba8b8d6a1c9c8473985c676515db02664cbeb033de74fc513"

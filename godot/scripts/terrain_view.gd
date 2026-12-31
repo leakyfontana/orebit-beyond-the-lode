@@ -40,9 +40,7 @@ func configure(world_data: WorldData, state: GameData, scene_bridge: SceneBridge
 	tile_layer.navigation_enabled = false
 	tile_layer.occlusion_enabled = false
 	add_child(tile_layer)
-	for x in range(world.surface_left(), data.earthWidth):
-		for y in data.earthHeight:
-			_update_tile(Vector2i(x, y))
+	_populate_tiles()
 	z_index = 1
 	tile_shape.size = Vector2.ONE
 	physics_body = StaticBody2D.new()
@@ -101,8 +99,32 @@ func _update_colliders() -> void:
 				physics_body.add_child(shape)
 				colliders[cell] = shape
 
+func _populate_tiles() -> void:
+	# Ordinary tiles repeat across the entire mine. Only tunnel edges and
+	# partially dug cells depend on position rather than raw type and rotation.
+	var variants: Dictionary[Vector2i, Dictionary] = {}
+	for x in range(world.surface_left(), data.earthWidth):
+		var left := world.getRawColumn(x - 1)
+		var column := world.getRawColumn(x)
+		var right := world.getRawColumn(x + 1)
+		for y in mini(column.size(), data.earthHeight):
+			var cell := Vector2i(x, y)
+			var raw: Array = column[y]
+			if raw.is_empty() or world.halfway_blocks.has(cell):
+				_update_tile(cell)
+				continue
+			if raw[0] == 0:
+				_paint_tile(cell, world.tunnel_tile(left, column, right, y))
+				continue
+			var key := Vector2i(raw[0], raw[1])
+			if not variants.has(key):
+				variants[key] = world.getTileDataFromLevelData(x, y)
+			_paint_tile(cell, variants[key])
+
 func _update_tile(cell: Vector2i) -> void:
-	var tile: Dictionary = world.getBlockData(cell.x, cell.y)
+	_paint_tile(cell, world.getBlockData(cell.x, cell.y))
+
+func _paint_tile(cell: Vector2i, tile: Dictionary) -> void:
 	# Sinclair's single raster replaces the old six shop tiles, not their physics.
 	if tile.filename == "Empty" or tile.filename in FUEL_STATION_TILES:
 		tile_layer.erase_cell(cell)
